@@ -1,0 +1,20 @@
+{
+  "name": "minemesh-workspace",
+  "version": "1.0.0",
+  "description": "MineMesh - Distributed P2P & Relay Minecraft Synchronization Engine with Smart Host Election and Anti-Duplication",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "minemesh-server",
+    "minemesh-client"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "server": "npm run start --workspace=minemesh-server",
+    "client": "npm run start --workspace=minemesh-client",
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

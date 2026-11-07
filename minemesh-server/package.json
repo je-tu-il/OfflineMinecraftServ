@@ -1,0 +1,20 @@
+{
+  "name": "@minemesh/server",
+  "version": "1.0.0",
+  "description": "MineMesh Central Broker & Lightweight Coordinator for Raspberry Pi",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "tsc && node dist/index.js",
+    "dev": "node dist/index.js"
+  },
+  "dependencies": {
+    "@minemesh/shared": "*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.3"
+  }
+}

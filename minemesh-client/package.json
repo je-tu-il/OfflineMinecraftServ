@@ -1,0 +1,20 @@
+{
+  "name": "@minemesh/client",
+  "version": "1.0.0",
+  "description": "MineMesh Companion Desktop Client & Universal Minecraft Java Sync Agent",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "tsc && node dist/index.js",
+    "dev": "node dist/index.js"
+  },
+  "dependencies": {
+    "@minemesh/shared": "*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.3"
+  }
+}

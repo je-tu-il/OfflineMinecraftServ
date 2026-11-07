@@ -1,0 +1,19 @@
+name: CI Pipeline - OfflineMinecraftServ
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Project Structure
+        run: |
+          echo "Validating OfflineMinecraftServ..."
+          test -f Lancer_Projet.bat || echo "Missing launcher"
+          test -f Dockerfile || echo "Missing Dockerfile"
+          test -f ARCHITECTURE_PRO.md || echo "Missing architecture"

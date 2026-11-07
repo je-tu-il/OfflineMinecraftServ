@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MineMesh • Synchronisation & Multijoueur Minecraft</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="logo-group">
+        <div class="logo-icon">⛏️</div>
+        <div>
+          <h1 class="logo-title">MineMesh</h1>
+          <p class="logo-subtitle">P2P & Relay Sync Engine • Java Edition</p>
+        </div>
+      </div>
+
+      <div class="header-badges">
+        <div id="connectionStatusBadge" class="badge badge-offline">
+          <span class="status-dot"></span>
+          <span id="connectionStatusText">Déconnecté</span>
+        </div>
+        <div class="badge badge-hw" id="myHwBadge" title="Votre score matériel calculé">
+          <span>⚡ Mon Score : <strong id="myPowerScore">--</strong></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      
+      <!-- Screen 1: Welcome & Room Connection -->
+      <section id="connectSection" class="card">
+        <h2 class="card-title">Connexion au Monde</h2>
+        <p class="card-desc">Entrez le code à 5 caractères partagé par votre ami, ou créez un nouveau monde pour inviter vos amis.</p>
+
+        <div class="input-grid">
+          <div class="field-group">
+            <label for="usernameInput">Votre Pseudo Minecraft</label>
+            <input type="text" id="usernameInput" placeholder="Ex: Jules_Craft" value="Joueur">
+          </div>
+          
+          <div class="field-group">
+            <label for="roomCodeInput">Code du Salon (5 caractères)</label>
+            <div class="code-input-wrapper">
+              <input type="text" id="roomCodeInput" maxlength="5" placeholder="K7M9P" autocomplete="off" spellcheck="false">
+              <button id="btnJoinRoom" class="btn btn-primary">Rejoindre</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"><span>OU</span></div>
+
+        <div class="create-room-box">
+          <button id="btnCreateRoom" class="btn btn-secondary">
+            <span>✨</span> Créer un Nouveau Salon
+          </button>
+        </div>
+      </section>
+
+      <!-- Screen 2: Active Room Dashboard -->
+      <section id="dashboardSection" class="card hidden">
+        <div class="dashboard-header">
+          <div>
+            <span class="eyebrow">Salon Actif</span>
+            <div class="room-code-display">
+              <span id="displayRoomCode" class="mono-code">-----</span>
+              <button id="btnCopyCode" class="btn-copy" title="Copier le code">📋</button>
+            </div>
+          </div>
+
+          <div class="room-meta">
+            <span class="meta-label">Version du Monde: <strong id="displayWorldVersion">v1</strong></span>
+            <button id="btnLeaveRoom" class="btn-text">Quitter le salon</button>
+          </div>
+        </div>
+
+        <!-- Dynamic Host Election Banner -->
+        <div id="electionBanner" class="election-banner">
+          <div class="banner-icon">👑</div>
+          <div class="banner-content">
+            <div class="banner-title" id="electedHostTitle">Élection de l'Hôte en cours...</div>
+            <div class="banner-desc" id="electedHostDesc">Analyse comparative des puissances de calcul pour choisir le meilleur serveur.</div>
+          </div>
+        </div>
+
+        <!-- Connected Players (Up to 5+) -->
+        <div class="section-title-row">
+          <h3>Joueurs Connectés (<span id="playerCount">0</span>)</h3>
+          <span class="refresh-indicator">● Synchronisation en temps réel</span>
+        </div>
+
+        <div id="peersList" class="peers-grid">
+          <!-- Dynamically populated peer cards -->
+        </div>
+
+        <!-- Big Play Action Panel -->
+        <div class="play-action-panel">
+          <div class="sync-status-indicator" id="syncStatusBox">
+            <div class="status-spinner hidden" id="syncSpinner"></div>
+            <div class="sync-status-msg" id="syncStatusMsg">Prêt à synchroniser</div>
+          </div>
+
+          <button id="btnPlaySync" class="btn btn-huge btn-play">
+            <span class="btn-icon">🎮</span>
+            <div class="btn-text-group">
+              <span class="btn-main-text">JOUER & SYNCHRONISER</span>
+              <span class="btn-sub-text" id="btnPlaySubtext">Télécharge les modifications et prépare le monde</span>
+            </div>
+          </button>
+
+          <div class="mc-instruction-box">
+            <p>ℹ️ <strong>Pour vous connecter :</strong> Dans Minecraft Java, ajoutez le serveur <code>127.0.0.1:25565</code> ou ouvrez votre monde solo synchronisé.</p>
+          </div>
+        </div>
+
+        <!-- Live Notifications Feed -->
+        <div class="notifications-section">
+          <h4>Historique des Événements</h4>
+          <div id="notifFeed" class="notif-feed">
+            <div class="notif-item notif-info">Bienvenue sur MineMesh. Prêt pour l'aventure !</div>
+          </div>
+        </div>
+
+      </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <span>MineMesh v1.0.0 • Architecture Décentralisée & Relais Raspberry Pi</span>
+      <span id="proxyStatus">Proxy Local : Actif (127.0.0.1:25565)</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
