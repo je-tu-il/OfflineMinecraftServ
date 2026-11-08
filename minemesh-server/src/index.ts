@@ -285,7 +285,7 @@ function triggerElectionIfEligible(roomCode: string): void {
   const room = roomManager.getRoom(roomCode);
   if (!room) return;
 
-  const onlinePeers = Object.values(room.peers).filter(p => p.isOnline);
+  const onlinePeers = (Object.values(room.peers) as PeerProfile[]).filter(p => p.isOnline);
   if (onlinePeers.length > 1) {
     const election = HostElectionEngine.electHost(
       roomCode,
