@@ -1,0 +1,2 @@
+Interface non fonctionnel web
+Defaut visuel sur l'interface

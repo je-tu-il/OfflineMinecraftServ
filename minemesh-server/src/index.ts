@@ -4,6 +4,7 @@ import {
   WSMessage,
   RoomState,
   PeerProfile,
+  HardwareMetrics,
   SyncPushPayload,
   SyncPullResponse
 } from '@minemesh/shared';
@@ -21,6 +22,7 @@ interface ConnectedClient {
   peerId: string;
   roomCode?: string;
   username?: string;
+  hardware?: HardwareMetrics;
   profile?: PeerProfile;
 }
 
@@ -148,48 +150,90 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
-    if (client.roomCode && client.profile) {
-      console.log(`[WS] Peer left: ${client.profile.username} (${client.peerId})`);
-      roomManager.setPeerOffline(client.roomCode, client.peerId);
-      
-      broadcastToRoom(client.roomCode, {
-        type: 'PEER_LEFT',
-        payload: { peerId: client.peerId }
-      });
-
-      broadcastToRoom(client.roomCode, {
-        type: 'NOTIFICATION',
-        payload: {
-          level: 'warn',
-          title: 'Joueur déconnecté',
-          message: `${client.profile.username} a quitté la session.`
-        }
-      });
-
-      // Trigger re-election if needed
-      triggerElectionIfEligible(client.roomCode);
-    }
+    leaveCurrentRoom(client);
     clients.delete(ws);
   });
 });
 
+function buildPeerProfile(client: ConnectedClient, roomCode: string): PeerProfile {
+  return {
+    peerId: client.peerId,
+    username: client.username || 'Minecrafter',
+    roomCode,
+    hardware: client.hardware || {
+      totalRamMb: 8192,
+      freeRamMb: 4096,
+      cpuCores: 4,
+      cpuModel: 'Standard CPU',
+      benchScore: 2500,
+      powerScore: 35
+    },
+    isOnline: true,
+    status: 'idle',
+    lastSeen: Date.now(),
+    clientVersion: '1.0.0'
+  };
+}
+
+function leaveCurrentRoom(client: ConnectedClient): void {
+  if (!client.roomCode || !client.profile) return;
+  const oldRoomCode = client.roomCode;
+  const oldProfile = client.profile;
+  console.log(`[WS] Peer left: ${oldProfile.username} (${client.peerId})`);
+  roomManager.setPeerOffline(oldRoomCode, client.peerId);
+
+  broadcastToRoom(oldRoomCode, {
+    type: 'PEER_LEFT',
+    payload: { peerId: client.peerId }
+  }, client.ws);
+
+  broadcastToRoom(oldRoomCode, {
+    type: 'NOTIFICATION',
+    payload: {
+      level: 'warn',
+      title: 'Joueur déconnecté',
+      message: `${oldProfile.username} a quitté la session.`
+    }
+  }, client.ws);
+
+  client.roomCode = undefined;
+  client.profile = undefined;
+  triggerElectionIfEligible(oldRoomCode);
+}
+
 function handleWSMessage(client: ConnectedClient, msg: WSMessage): void {
   switch (msg.type) {
     case 'HELLO': {
-      // Client initial handshake with hardware profile
-      client.username = msg.payload.username;
+      // Client initial handshake with peerId, username, and hardware profile
+      if (msg.payload.peerId) {
+        client.peerId = msg.payload.peerId;
+      }
+      client.username = msg.payload.username || client.username;
+      client.hardware = msg.payload.hardware || client.hardware;
       break;
     }
 
     case 'CREATE_ROOM': {
+      leaveCurrentRoom(client);
+      if (msg.payload.peerId) client.peerId = msg.payload.peerId;
+      if (msg.payload.username) client.username = msg.payload.username;
+      if (msg.payload.hardware) client.hardware = msg.payload.hardware;
+
       const room = roomManager.createRoom(msg.payload.worldName);
       client.roomCode = room.roomCode;
-      sendWS(client.ws, { type: 'ROOM_STATE', payload: room });
+      const profile = buildPeerProfile(client, room.roomCode);
+      client.profile = profile;
+
+      const updatedRoom = roomManager.addOrUpdatePeer(room.roomCode, profile);
+      updatedRoom.activeHostPeerId = profile.peerId;
+
+      sendWS(client.ws, { type: 'ROOM_STATE', payload: updatedRoom });
+      triggerElectionIfEligible(room.roomCode);
       break;
     }
 
     case 'JOIN_ROOM': {
-      const code = msg.payload.roomCode.toUpperCase();
+      const code = (msg.payload.roomCode || '').trim().toUpperCase();
       const room = roomManager.getRoom(code);
       if (!room) {
         sendWS(client.ws, {
@@ -203,29 +247,18 @@ function handleWSMessage(client: ConnectedClient, msg: WSMessage): void {
         return;
       }
 
+      leaveCurrentRoom(client);
+      if (msg.payload.peerId) client.peerId = msg.payload.peerId;
+      if (msg.payload.username) client.username = msg.payload.username;
+      if (msg.payload.hardware) client.hardware = msg.payload.hardware;
+
       client.roomCode = code;
-      const profile: PeerProfile = {
-        peerId: client.peerId,
-        username: client.username || 'Minecrafter',
-        roomCode: code,
-        hardware: (client as any).hardware || {
-          totalRamMb: 8192,
-          freeRamMb: 4096,
-          cpuCores: 4,
-          cpuModel: 'Standard CPU',
-          benchScore: 2500,
-          powerScore: 35
-        },
-        isOnline: true,
-        status: 'idle',
-        lastSeen: Date.now(),
-        clientVersion: '1.0.0'
-      };
+      const profile = buildPeerProfile(client, code);
       client.profile = profile;
 
-      roomManager.addOrUpdatePeer(code, profile);
+      const updatedRoom = roomManager.addOrUpdatePeer(code, profile);
 
-      sendWS(client.ws, { type: 'ROOM_STATE', payload: room });
+      sendWS(client.ws, { type: 'ROOM_STATE', payload: updatedRoom });
 
       // Notify others in room
       broadcastToRoom(code, {
@@ -242,8 +275,13 @@ function handleWSMessage(client: ConnectedClient, msg: WSMessage): void {
         }
       });
 
-      // Check if multi-peer election is appropriate
+      // Check if host election is appropriate
       triggerElectionIfEligible(code);
+      break;
+    }
+
+    case 'LEAVE_ROOM': {
+      leaveCurrentRoom(client);
       break;
     }
 
@@ -286,7 +324,7 @@ function triggerElectionIfEligible(roomCode: string): void {
   if (!room) return;
 
   const onlinePeers = (Object.values(room.peers) as PeerProfile[]).filter(p => p.isOnline);
-  if (onlinePeers.length > 1) {
+  if (onlinePeers.length >= 1) {
     const election = HostElectionEngine.electHost(
       roomCode,
       onlinePeers,

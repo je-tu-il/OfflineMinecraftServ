@@ -34,16 +34,14 @@ if "%choice%"=="2" (
 
 if "%choice%"=="3" (
     echo [*] Lancement coordinateur en arrière-plan...
-    start "MineMesh Server" cmd /k "cd /d \"%~dp0minemesh-server\" && npm run start"
+    start "MineMesh Server" /D "%~dp0minemesh-server" cmd /k "npm.cmd run start"
     timeout /t 2 >nul
     echo [*] Lancement client...
     cd /d "%~dp0minemesh-client"
-    start http://localhost:8080
-    call npm run start
+    call npm.cmd run start
     exit /b 0
 )
 
 echo [*] Lancement du client MineMesh...
 cd /d "%~dp0minemesh-client"
-start http://localhost:8080
-call npm run start
+call npm.cmd run start

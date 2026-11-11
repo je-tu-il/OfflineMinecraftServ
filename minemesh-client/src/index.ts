@@ -8,7 +8,8 @@ import {
   WSMessage,
   RoomState,
   PeerProfile,
-  ElectionResult
+  ElectionResult,
+  generateRoomCode
 } from '@minemesh/shared';
 import { HardwareBenchmark } from './hardware';
 import { MinecraftLocalProxy } from './proxy';
@@ -24,10 +25,14 @@ let myPeerId = `peer-${Date.now()}-${Math.random().toString(36).substring(2, 6)}
 let myUsername = 'Joueur';
 let currentRoomCode: string | null = null;
 let currentRoomState: RoomState | null = null;
+let currentElectionResult: ElectionResult | null = null;
+let isLocalStandaloneRoom = false;
 
 let serverWs: WebSocket | null = null;
+let coordinatorConnected = false;
+let reconnectTimer: NodeJS.Timeout | null = null;
 let syncManager: ClientSyncManager | null = null;
-const proxy = new MinecraftLocalProxy({ listenPort: 25565 });
+const proxy = new MinecraftLocalProxy({ listenPort: parseInt(process.env.PROXY_PORT || '25565', 10) });
 
 const uiClients = new Set<WebSocket>();
 
@@ -55,15 +60,31 @@ async function main() {
   startWebServer();
 }
 
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectToCoordinator();
+  }, 3000);
+}
+
 function connectToCoordinator() {
   console.log(`[Coordinator] Connecting to ${SERVER_WS_URL}...`);
-  serverWs = new WebSocket(SERVER_WS_URL);
+  const ws = new WebSocket(SERVER_WS_URL);
+  serverWs = ws;
 
-  serverWs.on('open', () => {
+  ws.on('open', () => {
+    if (serverWs !== ws) return;
+    coordinatorConnected = true;
     console.log(`[Coordinator] Connected successfully!`);
+    broadcastToUI({
+      type: 'COORDINATOR_STATUS',
+      payload: { connected: true, url: SERVER_WS_URL }
+    });
     sendServerWS({
       type: 'HELLO',
       payload: {
+        peerId: myPeerId,
         clientVersion: '1.0.0',
         username: myUsername,
         hardware: myHardware
@@ -71,7 +92,7 @@ function connectToCoordinator() {
     });
   });
 
-  serverWs.on('message', (raw) => {
+  ws.on('message', (raw) => {
     try {
       const msg: WSMessage = JSON.parse(raw.toString());
       handleServerMessage(msg);
@@ -80,30 +101,55 @@ function connectToCoordinator() {
     }
   });
 
-  serverWs.on('close', () => {
-    console.warn(`[Coordinator] Connection closed. Reconnecting in 3s...`);
-    setTimeout(connectToCoordinator, 3000);
+  ws.on('close', () => {
+    if (serverWs !== ws) return;
+    const wasConnected = coordinatorConnected;
+    coordinatorConnected = false;
+    if (wasConnected) {
+      console.warn(`[Coordinator] Connection closed. Reconnecting in 3s...`);
+    }
+    broadcastToUI({
+      type: 'COORDINATOR_STATUS',
+      payload: { connected: false, url: SERVER_WS_URL }
+    });
+    scheduleReconnect();
   });
 
-  serverWs.on('error', () => {
+  ws.on('error', () => {
     // Handled in close
   });
 }
 
 function handleServerMessage(msg: WSMessage): void {
-  // Forward relevant events to Web UI
-  broadcastToUI(msg);
-
   switch (msg.type) {
     case 'ROOM_STATE': {
+      isLocalStandaloneRoom = false;
       currentRoomState = msg.payload;
       currentRoomCode = msg.payload.roomCode;
       initSyncManager(msg.payload.roomCode);
       break;
     }
 
+    case 'PEER_JOINED': {
+      if (currentRoomState) {
+        currentRoomState.peers[msg.payload.peerId] = msg.payload;
+      }
+      break;
+    }
+
+    case 'PEER_LEFT': {
+      if (currentRoomState && currentRoomState.peers[msg.payload.peerId]) {
+        currentRoomState.peers[msg.payload.peerId].isOnline = false;
+      }
+      break;
+    }
+
     case 'ELECTION_RESULT': {
       const election: ElectionResult = msg.payload;
+      currentElectionResult = election;
+      if (currentRoomState) {
+        currentRoomState.activeHostPeerId = election.electedHostPeerId;
+      }
       const isMe = election.electedHostPeerId === myPeerId;
       console.log(`[Election] Active host elected: ${election.electedUsername} (IsMe: ${isMe})`);
 
@@ -124,9 +170,104 @@ function handleServerMessage(msg: WSMessage): void {
       break;
     }
   }
+
+  // Forward relevant events to Web UI
+  broadcastToUI(msg);
+}
+
+function createStandaloneRoom(worldName: string): void {
+  const code = generateRoomCode();
+  const profile: PeerProfile = {
+    peerId: myPeerId,
+    username: myUsername,
+    roomCode: code,
+    hardware: myHardware,
+    isOnline: true,
+    status: 'hosting',
+    lastSeen: Date.now(),
+    clientVersion: '1.0.0'
+  };
+
+  const room: RoomState = {
+    roomCode: code,
+    createdAt: Date.now(),
+    worldName,
+    worldVersion: 1,
+    peers: { [myPeerId]: profile },
+    activeHostPeerId: myPeerId,
+    serverPort: 25565,
+    locks: {}
+  };
+
+  const election: ElectionResult = {
+    roomCode: code,
+    timestamp: Date.now(),
+    electedHostPeerId: myPeerId,
+    electedUsername: myUsername,
+    rankings: [{
+      peerId: myPeerId,
+      username: myUsername,
+      powerScore: myHardware.powerScore,
+      rank: 1
+    }],
+    connectionTarget: {
+      type: 'lan_direct',
+      host: '127.0.0.1',
+      port: 25565
+    }
+  };
+
+  isLocalStandaloneRoom = true;
+  currentRoomCode = code;
+  currentRoomState = room;
+  currentElectionResult = election;
+  initSyncManager(code);
+
+  proxy.updateConfig({
+    isSelfHosting: true,
+    targetHost: '127.0.0.1',
+    hostName: myUsername
+  });
+
+  broadcastToUI({ type: 'ROOM_STATE', payload: room });
+  broadcastToUI({ type: 'ELECTION_RESULT', payload: election });
+  broadcastToUI({
+    type: 'NOTIFICATION',
+    payload: {
+      level: 'warn',
+      title: 'Mode local autonome',
+      message: `Salon ${code} créé en mode local (coordinateur ${SERVER_WS_URL} hors ligne).`
+    }
+  });
+}
+
+function leaveCurrentRoom(): void {
+  if (syncManager) {
+    syncManager.stopWatcher();
+    syncManager = null;
+  }
+  if (coordinatorConnected && currentRoomCode && !isLocalStandaloneRoom) {
+    sendServerWS({
+      type: 'LEAVE_ROOM',
+      payload: { roomCode: currentRoomCode }
+    });
+  }
+  isLocalStandaloneRoom = false;
+  currentRoomCode = null;
+  currentRoomState = null;
+  currentElectionResult = null;
+  proxy.updateConfig({
+    isSelfHosting: false,
+    targetHost: null,
+    hostName: 'En attente...'
+  });
+  broadcastToUI({ type: 'LEFT_ROOM', payload: {} });
 }
 
 function initSyncManager(roomCode: string): void {
+  if (syncManager) {
+    syncManager.stopWatcher();
+  }
   syncManager = new ClientSyncManager(
     SERVER_URL,
     roomCode,
@@ -146,33 +287,72 @@ function startWebServer(): void {
   if (!fs.existsSync(webDir)) {
     webDir = path.join(__dirname, '../src/web');
   }
+  const resolvedWebRoot = path.resolve(webDir);
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host}`);
-    let filePath = path.join(webDir, url.pathname === '/' ? 'index.html' : url.pathname);
+    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
 
-    if (!fs.existsSync(filePath)) {
-      filePath = path.join(webDir, 'index.html');
+    if (reqUrl.pathname === '/health' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        status: 'online',
+        service: 'MineMesh Client',
+        webPort: WEB_PORT,
+        coordinatorConnected,
+        peerId: myPeerId
+      }));
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/status' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        peerId: myPeerId,
+        username: myUsername,
+        hardware: myHardware,
+        coordinatorConnected,
+        serverUrl: SERVER_URL,
+        isLocalStandaloneRoom,
+        currentRoomCode,
+        currentRoomState
+      }));
+      return;
+    }
+
+    const relPath = reqUrl.pathname === '/' ? 'index.html' : reqUrl.pathname.replace(/^\/+/, '');
+    const filePath = path.resolve(resolvedWebRoot, relPath);
+
+    if (!filePath.startsWith(resolvedWebRoot)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Not found' }));
+      return;
     }
 
     const ext = path.extname(filePath).toLowerCase();
     const mimeTypes: Record<string, string> = {
       '.html': 'text/html; charset=utf-8',
-      '.css': 'text/css',
-      '.js': 'application/javascript',
-      '.json': 'application/json',
-      '.png': 'image/png'
+      '.css': 'text/css; charset=utf-8',
+      '.js': 'application/javascript; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.png': 'image/png',
+      '.svg': 'image/svg+xml'
     };
 
-    const contentType = mimeTypes[ext] || 'text/plain';
+    const contentType = mimeTypes[ext] || 'application/octet-stream';
 
     fs.readFile(filePath, (err, content) => {
       if (err) {
-        res.writeHead(500);
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(`Server Error: ${err.message}`);
         return;
       }
-      res.writeHead(200, { 'Content-Type': contentType });
+      res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' });
       res.end(content);
     });
   });
@@ -188,7 +368,9 @@ function startWebServer(): void {
       payload: {
         peerId: myPeerId,
         hardware: myHardware,
-        savedUsername: myUsername
+        savedUsername: myUsername,
+        coordinatorConnected,
+        serverUrl: SERVER_URL
       }
     }));
 
@@ -199,24 +381,85 @@ function startWebServer(): void {
       }));
     }
 
+    if (currentElectionResult) {
+      ws.send(JSON.stringify({
+        type: 'ELECTION_RESULT',
+        payload: currentElectionResult
+      }));
+    }
+
     ws.on('message', async (raw) => {
       try {
         const msg = JSON.parse(raw.toString());
         if (msg.type === 'CREATE_ROOM') {
-          myUsername = msg.payload.username || myUsername;
-          sendServerWS({
-            type: 'CREATE_ROOM',
-            payload: { worldName: msg.payload.worldName }
-          });
+          myUsername = (msg.payload?.username || myUsername).trim() || 'Joueur';
+          const worldName = (msg.payload?.worldName || 'Mon Monde MineMesh').trim() || 'Mon Monde MineMesh';
+          if (coordinatorConnected && serverWs && serverWs.readyState === WebSocket.OPEN) {
+            sendServerWS({
+              type: 'CREATE_ROOM',
+              payload: {
+                worldName,
+                username: myUsername,
+                peerId: myPeerId,
+                hardware: myHardware
+              }
+            });
+          } else {
+            createStandaloneRoom(worldName);
+          }
         } else if (msg.type === 'JOIN_ROOM') {
-          myUsername = msg.payload.username || myUsername;
-          sendServerWS({
-            type: 'JOIN_ROOM',
-            payload: { roomCode: msg.payload.roomCode }
-          });
+          myUsername = (msg.payload?.username || myUsername).trim() || 'Joueur';
+          const code = (msg.payload?.roomCode || '').trim().toUpperCase();
+          if (!code || code.length !== 5) {
+            ws.send(JSON.stringify({
+              type: 'NOTIFICATION',
+              payload: {
+                level: 'error',
+                title: 'Code Invalide',
+                message: 'Veuillez entrer un code de salon à 5 caractères.'
+              }
+            }));
+            return;
+          }
+          if (coordinatorConnected && serverWs && serverWs.readyState === WebSocket.OPEN) {
+            sendServerWS({
+              type: 'JOIN_ROOM',
+              payload: {
+                roomCode: code,
+                username: myUsername,
+                peerId: myPeerId,
+                hardware: myHardware
+              }
+            });
+          } else {
+            ws.send(JSON.stringify({
+              type: 'NOTIFICATION',
+              payload: {
+                level: 'error',
+                title: 'Coordinateur hors ligne',
+                message: `Impossible de rejoindre le salon ${code} : le coordinateur (${SERVER_WS_URL}) est hors ligne. Utilisez l'option 2/3 de Lancer_Projet.bat ou créez un salon local.`
+              }
+            }));
+          }
+        } else if (msg.type === 'LEAVE_ROOM') {
+          leaveCurrentRoom();
         } else if (msg.type === 'TRIGGER_PLAY_SYNC') {
           if (!syncManager || !currentRoomCode) return;
           const worldPaths = ClientAnvilEngine.resolveWorldPaths(currentRoomCode);
+
+          if (isLocalStandaloneRoom || !coordinatorConnected) {
+            fs.mkdirSync(worldPaths.regionDir, { recursive: true });
+            fs.mkdirSync(worldPaths.playerdataDir, { recursive: true });
+            broadcastToUI({
+              type: 'SYNC_PROGRESS',
+              payload: {
+                state: 'ready_to_play',
+                message: `Monde local prêt (${worldPaths.targetWorldDir}) — mode autonome sans coordinateur.`
+              }
+            });
+            syncManager.startSessionWatcher(worldPaths);
+            return;
+          }
 
           // 1. Pull changes
           const ok = await syncManager.preFlightPull(worldPaths);
@@ -241,17 +484,19 @@ function startWebServer(): void {
     console.log(`  MineMesh Web Dashboard: ${localUrl}`);
     console.log(`=====================================================`);
 
-    // Automatically open in default browser on Windows
-    if (process.platform === 'win32') {
+    // Automatically open in default browser on Windows unless disabled
+    if (process.platform === 'win32' && !process.env.MINEMESH_NO_BROWSER) {
       exec(`start ${localUrl}`);
     }
   });
 }
 
-function sendServerWS(msg: any): void {
+function sendServerWS(msg: any): boolean {
   if (serverWs && serverWs.readyState === WebSocket.OPEN) {
     serverWs.send(JSON.stringify(msg));
+    return true;
   }
+  return false;
 }
 
 function broadcastToUI(msg: any): void {

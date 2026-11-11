@@ -129,9 +129,10 @@ export interface QuarantinedItem {
 
 // WebSocket Signaling Messages
 export type WSMessage =
-  | { type: 'HELLO'; payload: { clientVersion: string; username: string; hardware: HardwareMetrics } }
-  | { type: 'CREATE_ROOM'; payload: { worldName: string } }
-  | { type: 'JOIN_ROOM'; payload: { roomCode: string } }
+  | { type: 'HELLO'; payload: { peerId?: string; clientVersion: string; username: string; hardware: HardwareMetrics } }
+  | { type: 'CREATE_ROOM'; payload: { worldName: string; username?: string; peerId?: string; hardware?: HardwareMetrics } }
+  | { type: 'JOIN_ROOM'; payload: { roomCode: string; username?: string; peerId?: string; hardware?: HardwareMetrics } }
+  | { type: 'LEAVE_ROOM'; payload?: { roomCode?: string } }
   | { type: 'ROOM_STATE'; payload: RoomState }
   | { type: 'PEER_JOINED'; payload: PeerProfile }
   | { type: 'PEER_LEFT'; payload: { peerId: string } }
