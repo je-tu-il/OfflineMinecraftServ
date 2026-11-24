@@ -708,3 +708,16 @@ input[type="text"]:focus {
     max-width: none;
   }
 }
+
+.logo-title { font-size: clamp(1.5rem, 4vw, 2rem); letter-spacing: -.04em; }
+.app-header { gap: 1rem; flex-wrap: wrap; }
+.header-badges { flex-wrap: wrap; }
+.card { background: #151e26; border-color: #354d4c; }
+.card-desc { line-height: 1.6; }
+.input-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+:where(button, input, select, a):focus-visible { outline: 2px solid #a7e8c1; outline-offset: 3px; }
+.btn, .field-group input { min-height: 44px; }
+@media (max-width: 530px) {
+  .dashboard-header { flex-wrap: wrap; gap: .75rem; }
+  .room-identity, .code-input-wrapper { min-width: 0; }
+}
